@@ -45,11 +45,10 @@ def wire_contents(messages: list[Msg]) -> list[dict]:
     contents: list[dict] = []
     for msg in messages:
         if msg.role == "assistant":
-            if msg.role == "assistant":
-                native_parts = next(
-                    (block["gemini_parts"] for block in msg.provider_blocks if "gemini_parts" in block),
-                    None,
-                )
+            native_parts = next(
+                (block["gemini_parts"] for block in msg.provider_blocks if "gemini_parts" in block),
+                None,
+            )
             if native_parts:
                 contents.append(
                     {
