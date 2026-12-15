@@ -380,9 +380,13 @@ ACTIONS += [
         description=(
             "Tell your armies what to do on the stretch of front at one state, and the game's AI "
             "carries it out: push (all-out attack, more divisions), attack (a steady offensive), "
-            "probe (careful, small attacks), hold (no attacks, more defenders), reserve (keep a "
-            "tenth of the army stationed in that state, behind the line), invade (aim the naval "
-            "invasion planner at that coastal state), clear (drop the order). "
+            "probe (careful, small attacks), hold (no attacks, more defenders: it switches the "
+            "attack off on that stretch above the AI's own plans, so use it to stop a losing "
+            "attack, not as a default), reserve (keep a tenth of the army stationed in that state, "
+            "behind the line), invade (aim the naval invasion planner at that coastal state), "
+            "clear (drop the order: the AI's own plan takes the stretch back). "
+            "An order needs weeks to show: changing one every review undoes the last before it "
+            "lands. "
             "push and attack also aim the AI's concentrated offensives at that state. It stands "
             "until changed. Pick states from the Forces and map section or "
             "inspect_world view=borders; an order on an enemy state facing your line works best."
@@ -423,7 +427,11 @@ ACTIONS += [
             "view=fronts is the report per enemy front: how the line moved since the last save and "
             "over about 90 days, the battles over the period (won and lost by side, piecemeal "
             "attacks), the force in contact, and why a front is stuck and what addresses it; "
-            "view=state id=<state id> shows one "
+            "view=odds shows, for every enemy state on the line, each province you can attack from "
+            "where your divisions stand: terrain, river crossings, forts, stacking and the effective "
+            "ratio after them (the brief lists the best few); view=pockets shows divisions cut off "
+            "from every capital and port on both sides and the provinces that, taken, would cut "
+            "off more enemy divisions; view=state id=<state id> shows one "
             "state, both sides; view=country id=<TAG> shows what your intelligence knows of a country "
             "(army, factories, production: exact, estimated or unknown by your intel); view=borders "
             "lists the states across your borders. The other panels: view=faction (members, leader, "
@@ -443,7 +451,8 @@ ACTIONS += [
         ),
         parameters=_schema(
             {"view": {"type": "string", "enum": [
-                "divisions", "battles", "fronts", "state", "country", "borders", "faction", "intel",
+                "divisions", "battles", "fronts", "odds", "pockets", "state", "country", "borders",
+                "faction", "intel",
                 "projects",
                 "navy",
                 "air", "politics", "economy", "diplomacy", "research", "occupation", "supply",

@@ -327,6 +327,7 @@ class CampaignSupervisor(Supervisor):
         self.briefing = None
         #: The micro controller's runtime (micro/runtime.py), built on the first turn it is on.
         self.micro = None
+        self.support = None
         self._rule_misses = 0
         self._path_misses = 0
         #: The automatic restart (campaign/restart.py), when ``campaign_on_memory = "restart"``
@@ -409,7 +410,7 @@ class CampaignSupervisor(Supervisor):
         if not hasattr(self, "_missions_warned"):
             self._missions_warned: set[str] = set()
         self._missions_warned &= {name for name, _ in running}
-        for event in MI.alerts(running, state.date, self._missions_warned):
+        for event in MI.alerts(running, state.date, self._missions_warned, self._mission_ends(running)):
             self._queue_event(state, event)
 
     def _queue_event(self, state: GameState, event) -> None:
@@ -425,11 +426,18 @@ class CampaignSupervisor(Supervisor):
                 pending.insert(0, event)
                 break
 
+    def _mission_ends(self, running) -> dict[str, list[str]]:
+        from .. import missions as MI
+
+        index = getattr(self.env, "index", None)
+        return MI.escapes(getattr(index, "playset", None), [name for name, _ in running])
+
     def mission_brief_lines(self, state: GameState) -> list[str]:
         from .. import missions as MI
 
         try:
-            return MI.brief_lines(self._own_missions(state))
+            running = self._own_missions(state)
+            return MI.brief_lines(running, self._mission_ends(running))
         except Exception:  # noqa: BLE001
             return []
 
@@ -510,20 +518,40 @@ class CampaignSupervisor(Supervisor):
         """#85: the micro controller under the LLM, when the profile asks for one (off by default).
         A controller that fails costs its own turn's orders, never the run."""
         kind = getattr(self.config, "micro_controller", "off")
-        if kind == "off" or self.config.dry_run:
+        if self.config.dry_run:
             return
-        try:
-            if self.micro is None:
-                from ..micro.runtime import MicroRuntime, build_controller
+        if kind != "off":
+            try:
+                if self.micro is None:
+                    from ..micro.runtime import MicroRuntime, build_controller
 
-                controller = build_controller(
-                    kind, self.config.micro_model, float(getattr(self.config, "micro_explore", 0.0)),
-                    int(getattr(self.config, "micro_explore_seed", 0)))
-                self.micro = MicroRuntime(controller, self.env, self.run_dir, self.log.line)
-            for line in self.micro.step(state):
-                self.log.line(line)
-        except Exception as exc:  # noqa: BLE001
-            self.log.line(f"micro controller: {type(exc).__name__}: {exc}")
+                    controller = build_controller(
+                        kind, self.config.micro_model, float(getattr(self.config, "micro_explore", 0.0)),
+                        int(getattr(self.config, "micro_explore_seed", 0)))
+                    self.micro = MicroRuntime(controller, self.env, self.run_dir, self.log.line)
+                for line in self.micro.step(state):
+                    self.log.line(line)
+            except Exception as exc:  # noqa: BLE001
+                self.log.line(f"micro controller: {type(exc).__name__}: {exc}")
+        if getattr(self.config, "micro_support", False) is True:
+            try:
+                if self.support is None:
+                    from ..micro.support import SupportRuntime
+
+                    self.support = SupportRuntime(self.env, self.run_dir, self.log.line)
+                current = {}
+                obs = getattr(self.micro, "last_obs", None) if self.micro is not None else None
+                if obs is not None:
+                    current = dict(obs.current)
+                    current.update({int(k): v for k, v in self.micro.ours.items() if k.isdigit()})
+                else:
+                    from ..front_orders import Standing
+
+                    current = {int(k): v for k, v in Standing(self.run_dir).orders.items() if k.isdigit()}
+                for line in self.support.step(state, current, obs):
+                    self.log.line(line)
+            except Exception as exc:  # noqa: BLE001
+                self.log.line(f"micro support: {type(exc).__name__}: {exc}")
 
     def _rebrief(self, state: GameState) -> None:
         """#165: brief again when the schedule says so (a date, a year, a new war, a
@@ -741,8 +769,15 @@ class CampaignSupervisor(Supervisor):
         months = self.config.campaign_save_months
         if not months or self.config.dry_run:
             return
-        if self.last_save is not None and _months_between(self.last_save, state.date) < months:
-            return
+        days = int(getattr(self.config, "campaign_save_days", 0) or 0)
+        if self.last_save is not None and state.date:
+            if days > 0:
+                from ..adapters.clock import days_between
+
+                if days_between(self.last_save, state.date) < days:
+                    return
+            elif _months_between(self.last_save, state.date) < months:
+                return
         console = getattr(getattr(self.env.adapter, "writer", None), "router", None)
         console = getattr(console, "console", None)
         if console is None:

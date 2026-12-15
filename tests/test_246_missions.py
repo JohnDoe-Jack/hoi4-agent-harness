@@ -58,3 +58,40 @@ def test_the_runner_queues_one_critical_event_and_the_brief_line(tmp_path):
     sup._mission_alerts(again)
     assert again.events == []
     assert "10 days left" in sup.mission_brief_lines(again)[0]
+
+
+def test_a_mission_a_focus_ends_names_the_focus_and_warns_early():
+    from hoi4_harness import missions as MI
+
+    text = """
+    SPR_anarchist_uprising_mission = {
+        available = { hidden_trigger = { always = no } }
+        days_mission_timeout = 246
+        cancel_if_not_visible = yes
+        visible = { tag = SPD NOT = { has_completed_focus = SPR_crush_the_revolution } }
+    }
+    OTHER_mission = {
+        available = { has_completed_focus = OTHER_reform }
+        cancel_trigger = { has_completed_focus = OTHER_give_up }
+    }
+    PLAIN_mission = { available = { always = no } days_mission_timeout = 14
+                      visible = { NOT = { has_completed_focus = X } } }
+    LONG_mission = { available = { always = no } days_mission_timeout = 180 }
+    """
+    ends = MI.escapes_from_text(text, {"SPR_anarchist_uprising_mission", "OTHER_mission", "PLAIN_mission",
+                                       "LONG_mission"})
+    # PLAIN is short, not cancelled when hidden and cannot be met: nothing ends it. LONG (MEFO-like)
+    # is left out, so it keeps the ordinary warning
+    assert ends == {"SPR_anarchist_uprising_mission": ["SPR_crush_the_revolution"],
+                    "OTHER_mission": ["OTHER_reform", "OTHER_give_up"], "PLAIN_mission": []}
+    running = [("SPR_anarchist_uprising_mission", 90), ("PLAIN_mission", 90)]
+    line = MI.brief_lines(running, ends)[0]
+    assert "completing focus SPR_crush_the_revolution ends it" in line
+    assert "PLAIN_mission 90 days left (nothing you do ends it)" in line
+    seen: set[str] = set()
+    got = MI.alerts(running, "1937-01-01", seen, ends)
+    assert [e.text.split()[1] for e in got] == ["SPR_anarchist_uprising_mission"]
+    # a mission nothing ends never wakes the model; one the files do not describe still does at 14
+    assert MI.alerts([("PLAIN_mission", 3)], "1937-01-01", set(), ends) == []
+    assert len(MI.alerts([("UNKNOWN_mission", 3)], "1937-01-01", set(), ends)) == 1
+    assert "put it first in the focus tree" in got[0].text

@@ -597,7 +597,8 @@ def cmd_bench(args: argparse.Namespace) -> int:
         print(BN.report(BN.read_results(runs)))
         return 0
     base = _json.loads(Path(args.profile).read_text(encoding="utf-8"))
-    config = HarnessConfig.from_file(args.profile)
+    # the bench's own keys are not campaign settings: the arms are read from ``base``
+    config = HarnessConfig.from_env().merge(BN.config_keys(base))
     config.dry_run = False
     if args.game_dir:
         config.game_dir = Path(args.game_dir)
@@ -616,10 +617,16 @@ def cmd_bench(args: argparse.Namespace) -> int:
     if restarter is None:
         print("bench: no live game driver (a fake game or no input driver); nothing run")
         return 2
-    arms = [a.strip() for a in args.arms.split(",") if a.strip() in BN.ARMS]
+    known = BN.arm_names(base)
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    unknown = [a for a in arms if a not in known]
+    if unknown:
+        print(f"bench: unknown arm(s) {', '.join(unknown)}; known: {', '.join(known)}")
+        return 2
     for scn in scenarios:
-        for rep in range(1, args.repeats + 1):
+        for _ in range(args.repeats):
             for arm in arms:
+                rep = BN.next_rep(runs, scn.key, arm)
                 BN.run_one(scn, arm, rep, base=base, save_dir=save_dir, game_dir=config.game_dir,
                            runs_root=runs, load_game=restarter.load)
     print(BN.report(BN.read_results(runs)))
@@ -675,6 +682,20 @@ def cmd_night(args: argparse.Namespace) -> int:
                                                             or "hoi4.exe")),
                      relaunch=relaunch, log=log)
     log("night: " + night.go(seams))
+    return 0
+
+
+def cmd_run_check(args: argparse.Namespace) -> int:
+    """The patterns that lost the 12-15 runs, found by script in a run folder (runcheck.py)."""
+    from . import bench as BN
+    from . import runcheck as RC
+
+    run_dir = Path(args.run_dir)
+    results = BN.read_results(Path(args.runs) if args.runs else run_dir.parent)
+    found = RC.check_run(run_dir, results)
+    text = RC.render(run_dir, found)
+    (run_dir / "review-checks.md").write_text(text, encoding="utf-8")
+    print(text)
     return 0
 
 
@@ -2442,7 +2463,8 @@ def build_parser() -> argparse.ArgumentParser:
     bn.add_argument("--scenarios", default="bench/scenarios.json", metavar="PATH")
     bn.add_argument("--profile", default="bench/profile.json", metavar="PATH",
                     help="the base campaign profile (the model arm as it is)")
-    bn.add_argument("--arms", default="ai,model", help="ai, model or both (default both)")
+    bn.add_argument("--arms", default="ai,model",
+                    help="ai, model, and any arm the profile's bench_arms names (default ai,model)")
     bn.add_argument("--repeats", type=int, default=1)
     bn.add_argument("--only", default="", help="comma-separated scenario keys")
     bn.add_argument("--runs", default="runs/bench", metavar="PATH")
@@ -2473,6 +2495,13 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--budget", type=int, default=0,
                      help="digest size in characters (default 60000, about 15k tokens)")
     rev.set_defaults(func=cmd_review_run)
+    rc = sub.add_parser(
+        "run-check", help="after a run: find by script the patterns that lost earlier runs "
+                          "(refusals, order flips, standing checks, unspent manpower) -> review-checks.md")
+    rc.add_argument("run_dir")
+    rc.add_argument("--runs", default="", metavar="PATH",
+                    help="the bench folder with results.jsonl (default: the run folder's parent)")
+    rc.set_defaults(func=cmd_run_check)
 
     report = sub.add_parser(
         "campaign-report", help="write the markdown report of a campaign run directory")
