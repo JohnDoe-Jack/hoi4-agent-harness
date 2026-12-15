@@ -78,13 +78,25 @@ def test_the_tolerance_is_a_fraction_of_the_export():
     assert not rc.reconcile(harness, export, tolerance=0.02).ok
 
 
-def test_openai_input_includes_cached_and_has_no_cache_write():
+def test_openai_input_includes_cached_and_missing_cache_writes_default_to_zero():
     harness = rc.read_transcript(FIX / "transcript.jsonl")
     export = rc.read_export(FIX / "openai_usage.json")
     assert export[MODEL].usage.input_tokens == 45724 and export[MODEL].usage.cache_write_input_tokens == 0
     assert export[MODEL].calls == 3
     report = rc.reconcile(harness, export)
-    assert report.rows[0].failures() == ["cache write"]  # harness wrote 2,426, OpenAI has no writes
+    assert report.rows[0].failures() == ["cache write"]  # only the transcript reports writes
+
+
+def test_openai_export_counts_cache_writes_once_within_total_input():
+    result = {
+        "model": "m", "num_model_requests": 1, "input_tokens": 1000, "output_tokens": 50,
+        "input_cached_tokens": 400, "input_cache_write_tokens": 100,
+        "input_cache_write_30m_tokens": 75, "input_cache_write_12h_tokens": 25,
+    }
+    usage = rc.read_openai({"data": [{"results": [result]}]})["m"].usage
+    assert usage.input_tokens == 1000
+    assert usage.cache_write_input_tokens == 100
+    assert usage.uncached_input_tokens == 500
 
 
 def test_a_dated_export_model_matches_the_harness_model_by_prefix():

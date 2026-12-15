@@ -139,10 +139,8 @@ def wire_messages(system: str, messages: list[Msg]) -> list[dict]:
 def usage_from_wire(raw) -> Usage:
     """OpenAI-style usage -> Usage.
 
-    ``prompt_tokens`` already includes cached tokens and ``completion_tokens``
-    already includes reasoning, which is exactly Usage's meaning. Caching is
-    implicit, so nothing is ever billed as a cache write. Compatible endpoints
-    (Ollama, vLLM) often omit the details block; that reads as zero cached.
+    Cache reads and writes are part of ``prompt_tokens``, and reasoning is
+    part of ``completion_tokens``. Missing cache details default to zero.
     """
     if raw is None:
         return Usage()
@@ -151,6 +149,7 @@ def usage_from_wire(raw) -> Usage:
         input_tokens=getattr(raw, "prompt_tokens", 0) or 0,
         output_tokens=getattr(raw, "completion_tokens", 0) or 0,
         cached_input_tokens=getattr(details, "cached_tokens", 0) or 0,
+        cache_write_input_tokens=getattr(details, "cache_write_tokens", 0) or 0,
     )
 
 class OpenAIClient(LLMClient):

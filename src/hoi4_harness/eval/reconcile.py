@@ -25,11 +25,9 @@ https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_
 (Admin API key needed; the Console's Usage page shows the same numbers).
 
 ``openai`` (JSON): the response of ``GET /v1/organization/usage/completions``,
-``data[].results[]`` with ``model``, ``input_tokens`` (including cached),
-``input_cached_tokens``, ``output_tokens``, ``num_model_requests``. NOT verified
-against the docs: the reference page refused automated fetches when this was
-written. Treat the field names as a best recollection until one real export has
-been run through it.
+``data[].results[]`` with ``model`` (group by model), ``input_tokens`` (including
+cache reads and writes), ``input_cached_tokens``, ``input_cache_write_tokens``,
+``output_tokens``, ``num_model_requests``. See docs/cost-and-timing.md.
 
 ``csv``: the format to use when you copy numbers out of a console by hand. One
 header row, then one row per model; extra columns are ignored::
@@ -40,7 +38,7 @@ header row, then one row per model; extra columns are ignored::
 blank. Optional ``date`` (``YYYY-MM-DD``, UTC) and ``provider`` columns let ``--by day``
 split the export; the JSON formats carry their own days.
 ``uncached_input_tokens`` excludes cache reads and writes (the Anthropic
-meaning); add them to ``input`` yourself if your console reports one total.
+meaning). Subtract both from a console's inclusive input total for this column.
 Optional ``requests`` is the call count.
 
 I do not know of a documented CSV the Anthropic or OpenAI consoles export, so the
@@ -194,8 +192,9 @@ def read_openai_keyed(data) -> Keyed:
         day = _day_of_epoch(bucket.get("start_time")) if bucket.get("start_time") else ""
         for row in results:
             cached = _int(row.get("input_cached_tokens"))
+            written = _int(row.get("input_cache_write_tokens"))
             _add_k(out, ("openai", str(row.get("model") or ""), day),
-                   Usage(_int(row.get("input_tokens")), _int(row.get("output_tokens")), cached),
+                   Usage(_int(row.get("input_tokens")), _int(row.get("output_tokens")), cached, written),
                    calls=_int(row.get("num_model_requests")))
     return out
 

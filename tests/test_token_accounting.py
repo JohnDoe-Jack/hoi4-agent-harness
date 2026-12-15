@@ -29,6 +29,17 @@ def test_openai_prompt_tokens_already_include_the_cached_part():
     assert usage == Usage(2000, 120, 1500, 0)
 
 
+def test_openai_cache_writes_and_reasoning_are_parts_of_the_reported_totals():
+    raw = SimpleNamespace(
+        prompt_tokens=2000, completion_tokens=120,
+        prompt_tokens_details=SimpleNamespace(cached_tokens=1500, cache_write_tokens=300),
+        completion_tokens_details=SimpleNamespace(reasoning_tokens=80),
+    )
+    usage = openai_provider.usage_from_wire(raw)
+    assert usage == Usage(2000, 120, 1500, 300)
+    assert usage.uncached_input_tokens == 200
+
+
 def test_a_local_endpoint_without_details_reads_as_nothing_cached():
     raw = SimpleNamespace(prompt_tokens=10, completion_tokens=5, prompt_tokens_details=None)
     assert openai_provider.usage_from_wire(raw) == Usage(10, 5, 0, 0)

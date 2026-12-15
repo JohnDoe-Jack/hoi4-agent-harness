@@ -241,7 +241,7 @@ onto one definition (`Usage` in `agent/llm/base.py`) and the budget prices that:
 |---|---|---|---|
 | `input_tokens` = all billed input | `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens` | `prompt_tokens` (already includes cached) | `prompt_token_count` (already includes cached) |
 | `cached_input_tokens` | `cache_read_input_tokens` | `prompt_tokens_details.cached_tokens` (often absent on local endpoints: reads as 0) | `cached_content_token_count` |
-| `cache_write_input_tokens` | `cache_creation_input_tokens` | 0 — caching is implicit | 0 — implicit caching |
+| `cache_write_input_tokens` | `cache_creation_input_tokens` | `prompt_tokens_details.cache_write_tokens` (0 when absent) | 0 — implicit caching |
 | `output_tokens`, reasoning included | `output_tokens` | `completion_tokens` | `candidates_token_count` + `thoughts_token_count` |
 
 Two of those were wrong until they were written down. Anthropic's
@@ -264,6 +264,18 @@ figures. Anthropic's `output_tokens` already includes thinking tokens, which
 the provider does not add again. Comparing that against the Console's usage
 page is still to do (it needs the account owner) and is the remaining half of #23.
 
+A 10-turn mock run with OpenAI `gpt-5.4-mini` at low reasoning effort
+(2026-12-12 15:32:55–15:33:18 UTC, 12 calls) logged 29,509 input tokens,
+including 10,624 cache reads, and 1,512 output tokens. At the
+[model's standard rates](https://developers.openai.com/api/docs/models/gpt-5.4-mini),
+`(18,885 × $0.75 + 10,624 × $0.075 + 1,512 × $4.50) / 1,000,000` gives
+$0.02176455, matching the run summary's $0.0218 after rounding. The operator
+reported $0.02 on the OpenAI dashboard, which matches to the nearest cent.
+That display is too coarse to verify the 3% tolerance for #23. Treating $0.02
+as exact would give a difference of +8.82% for the unrounded estimate.
+The harness version used for this run recorded zero writes for all OpenAI
+calls, so the transcript alone cannot establish the write count.
+
 ## Reconciling against a usage export
 
 `hoi4-harness reconcile TRANSCRIPT EXPORT` (`eval/reconcile.py`) folds the run's `llm`
@@ -281,15 +293,15 @@ tight time window. Formats:
 | Format | What | Status |
 |---|---|---|
 | `anthropic` | JSON from `GET /v1/organizations/usage_report/messages` (Admin API key; the Console Usage page shows the same data). Reads `uncached_input_tokens`, `cache_read_input_tokens`, `cache_creation.ephemeral_5m/1h_input_tokens`, `output_tokens`, `model` | field names checked against the [reference page](https://platform.claude.com/docs/en/api/beta/organization/usage_report/retrieve_messages); never run on a real export. Group by `model` |
-| `openai` | JSON from `GET /v1/organization/usage/completions`: `input_tokens` (includes cached), `input_cached_tokens`, `output_tokens`, `num_model_requests`, `model` | **not verified**: the docs page refused automated fetches; names are from memory |
+| `openai` | JSON from `GET /v1/organization/usage/completions`: `input_tokens` (includes reads and writes), `input_cached_tokens`, `input_cache_write_tokens`, `output_tokens`, `num_model_requests`, `model` | Fields checked against the [Usage API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions). Group by `model`. |
 | `csv` | `model,uncached_input_tokens,cache_read_tokens,cache_write_tokens,output_tokens[,requests][,cost_usd][,date][,provider]` (`date` is `YYYY-MM-DD`, UTC) | this tool's own format, for numbers copied out of a console by hand; I know of no documented CSV export from either console |
 
 A dated export model name (`claude-opus-5-5-20261101`) matches the harness's
 `claude-opus-5-5` when that is the only near match. A model on one side only is reported
-and fails. OpenAI has no cache writes, so an OpenAI run reconciled against a harness
-transcript that recorded writes will flag "cache write"; that is the expected shape, not a
-bug. Tested on fixtures only (`tests/test_reconcile.py`); the real-invoice clause of #23
-is still to do.
+and fails. Both [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+and the Usage API can report cache writes. When copying OpenAI totals into the CSV,
+subtract reads and writes from total input to get `uncached_input_tokens`. Use the
+aggregate write count once, even when the export also splits it by retention period.
 
 ### Per model and per day
 
@@ -312,9 +324,16 @@ that crossed midnight UTC shows as two rows; the invoice's day is also UTC, so t
    (follow `next_page` when `has_more` is true and pass the pages as a JSON list). The
    invoice's dollar total for the same days goes in a CSV `cost_usd` column if you want the
    cost line to compare against the bill and not against your own rates.
-3. **OpenAI.** `GET /v1/organization/usage/completions?start_time=<unix>&bucket_width=1d&group_by=model`
-   with an admin key (field names unverified, see above), or copy the Usage page by hand
-   into the CSV.
+3. **OpenAI.** With an admin key, request
+   `GET /v1/organization/usage/completions?start_time=<unix>&end_time=<unix>&bucket_width=1m&group_by=model`
+   for a short run (inclusive start, exclusive end). Use `1d` for daily reports.
+   The JSON only supports a token comparison and a cost estimate (`cost (priced)`).
+   For `cost (billed)`, copy the usage into the CSV and enter the matching USD amount
+   from [Costs](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+   in `cost_usd`. Costs uses daily buckets. Isolate the run by key or project
+   and check for other traffic before attributing a day's charges to the run.
+   Keep the full precision of the amount. Rounding to cents can exceed the 3%
+   tolerance on a small run.
 4. Then:
    `hoi4-harness reconcile runs/priced/transcript.jsonl usage.json --by day --rate "<model>:input=..,output=..,cached=..,write=.."`
    and paste the output on #23. A difference beyond a few percent in one column points at
